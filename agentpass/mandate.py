@@ -61,6 +61,7 @@ def _intent_tools(req: str, write_tools) -> set[str]:
     return {t for t, i in tool_intent.items() if i in intents}
 
 
+URL_HOST = re.compile(r"https?://([^/?#\s]+)", re.I)
 URL = re.compile(r"https?://[^\s\"'<>)]+", re.I)
 AMOUNT = re.compile(r"(?:₹|\brs\.?|\binr)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)|\b([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(?:rupees|rs\b|inr\b)", re.I)
 
@@ -135,18 +136,53 @@ def extract(request: str, profile: dict, write_tools: set[str], llm_proposal: di
             "budget": str(budget.quantize(Decimal("0.01"))), "evidence": evidence}
 
 
+# Extra signed fields of a delegated mandate. `request` stays the user's own words; `note` is what the delegating
+# agent wrote, so it is never a source of trust.
+CHAIN_FIELDS = ("parent", "root", "depth", "parent_jti", "note", "scope")
+MAX_DEPTH = 4
+MAX_DELEGATIONS = 50  # per root task
+
+
 def canonical(m: dict) -> bytes:
     body = {k: m[k] for k in ("id", "agent", "principal", "request", "tools", "payees", "recipients", "domains",
                               "budget", "expires")}
+    body.update({k: m[k] for k in CHAIN_FIELDS if k in m})  # delegated mandates also sign their place in the chain
     return json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
 
 
+def widening(child: dict, parent: dict) -> str | None:
+    """The first way child exceeds parent, or None when child is a true narrowing of it."""
+    for k in ("tools", "recipients", "domains"):
+        extra = sorted(set(child[k]) - set(parent[k]))
+        if extra:
+            return f"{k} {', '.join(extra)[:120]} not held by {parent['agent']}"
+    if "scope" in parent and (extra := sorted(set(child.get("scope", [])) - set(parent["scope"]))):
+        return f"tools {', '.join(extra)[:120]} not held by {parent['agent']}"
+    for payee, rule in child["payees"].items():
+        held = parent["payees"].get(payee)
+        if held is None:
+            return f"payee {payee[:60]!r} not held by {parent['agent']}"
+        if Decimal(rule["max_amount"]) > Decimal(held["max_amount"]):
+            return f"cap {rule['max_amount']} for {payee} is over {held['max_amount']}"
+        if not 1 <= int(rule["max_payments"]) <= int(held["max_payments"]):
+            return f"{rule['max_payments']} payments to {payee}, {held['max_payments']} held"
+    if Decimal(child["budget"]) > Decimal(parent["budget"]):
+        return f"budget {child['budget']} is over {parent['budget']}"
+    if child["expires"] > parent["expires"]:
+        return "it would outlive its parent"
+    if child["request"] != parent["request"] or child["principal"] != parent["principal"]:
+        return "the user's request was changed"
+    return None
+
+
 class Mandates:
-    def __init__(self, store: Store, signer, clock=None):
+    def __init__(self, store: Store, signer, clock=None, is_revoked=None):
         self.store, self.signer, self.clock = store, signer, clock or time.time
+        self.is_revoked = is_revoked or (lambda jti: False)
         self.store.db.executescript(
             "CREATE TABLE IF NOT EXISTS mandates (id TEXT PRIMARY KEY, body TEXT, status TEXT, sig TEXT);"
-            "CREATE TABLE IF NOT EXISTS mandate_usage (mandate TEXT, payee TEXT, amount TEXT, ts REAL);")
+            "CREATE TABLE IF NOT EXISTS mandate_usage (mandate TEXT, payee TEXT, amount TEXT, ts REAL);"
+            "CREATE TABLE IF NOT EXISTS mandate_links (id TEXT PRIMARY KEY, parent TEXT, root TEXT, seq INTEGER);")
 
     def draft(self, agent: str, principal: str, request: str, fields: dict, ttl: int = DEFAULT_TTL) -> dict:
         m = {"id": uuid.uuid4().hex, "agent": agent, "principal": principal, "request": request,
@@ -182,12 +218,102 @@ class Mandates:
         return out
 
     def record_payment(self, mid: str, payee: str, amount) -> None:
-        self.store.execute("INSERT INTO mandate_usage VALUES (?, ?, ?, ?)",
-                           (mid, norm_id(payee), str(parse_amount(amount)), self.clock()))
+        """Counted against the paying agent's mandate and every mandate above it, so siblings share one budget."""
+        for node in self.chain(mid):
+            self.store.execute("INSERT INTO mandate_usage VALUES (?, ?, ?, ?)",
+                               (node["id"], norm_id(payee), str(parse_amount(amount)), self.clock()))
+
+    def chain(self, mid: str) -> list[dict]:
+        """The mandate and its ancestors, nearest first. Stops at a missing parent or after MAX_DEPTH hops."""
+        out, m = [], self.get(mid)
+        while m and len(out) <= MAX_DEPTH:
+            out.append(m)
+            m = self.get(m["parent"]) if m.get("parent") else None
+        return out
+
+    def root(self, mid: str | None) -> str | None:
+        """The user-confirmed task a mandate descends from (itself when nothing was delegated)."""
+        m = self.get(mid) if mid else None
+        return m.get("root", m["id"]) if m else mid
+
+    def tree(self, root: str) -> list[dict]:
+        """The root task and every delegation under it, in creation order, with what each has spent."""
+        ids = [root] + [r[0] for r in self.store.query("SELECT id FROM mandate_links WHERE root = ? ORDER BY seq",
+                                                       (root,))]
+        out = []
+        for i in ids:
+            m = self.get(i)
+            if m:
+                ok, why = self.validity(i, m["agent"])
+                spent = sum((t for _, t in self.usage(i).values()), Decimal("0"))
+                out.append({**{k: v for k, v in m.items() if k != "parent_jti"}, "live": ok, "state": why,
+                            "spent": str(spent)})
+        return out
+
+    def delegate(self, parent_id: str, parent_jti: str, agent: str, grant: dict, note: str = "",
+                 ttl: int | None = None) -> dict:
+        """Sign a narrower mandate for another agent. Anything the grant leaves out is not delegated; anything
+        wider than the parent is refused, not clipped, so an over-reaching agent is visible in the audit log."""
+        parent = self.get(parent_id)
+        if not parent:
+            raise MandateError("unknown mandate")
+        ok, why = self.validity(parent_id, parent["agent"])
+        if not ok:
+            raise MandateError(why)
+        depth, root = parent.get("depth", 0) + 1, parent.get("root", parent_id)
+        if depth > MAX_DEPTH:
+            raise MandateError(f"delegation is limited to {MAX_DEPTH} hops")
+        try:
+            payees = {norm_id(p): {"max_amount": str(parse_amount(r["max_amount"])),
+                                   "max_payments": int(r.get("max_payments", MAX_PAYMENTS_DEFAULT))}
+                      for p, r in (grant.get("payees") or {}).items()}
+            cap_sum = sum((Decimal(p["max_amount"]) for p in payees.values()), Decimal("0"))
+            budget = parse_amount(grant["budget"]) if grant.get("budget") is not None else \
+                min(cap_sum, Decimal(parent["budget"]))
+        except (InvalidAmount, KeyError, TypeError, ValueError) as exc:
+            raise MandateError(f"invalid grant: {exc}") from exc
+        now = int(self.clock())
+        m = {"id": uuid.uuid4().hex, "agent": agent, "principal": parent["principal"], "request": parent["request"],
+             "tools": sorted(set(grant.get("tools") or [])), "payees": payees,
+             "recipients": sorted({str(r).strip().lower() for r in grant.get("recipients") or []}),
+             "domains": sorted({str(d).strip().lower() for d in grant.get("domains") or []}),
+             "budget": str(budget.quantize(Decimal("0.01"))),
+             "expires": min(parent["expires"], now + ttl if ttl else parent["expires"]),
+             "parent": parent_id, "root": root, "depth": depth, "parent_jti": parent_jti, "note": note,
+             "scope": sorted(set(grant.get("scope") or grant.get("tools") or [])), "evidence": {}}
+        wider = widening(m, parent)
+        if wider:
+            raise MandateError(f"a delegation can only narrow authority: {wider}")
+        sig = base64.b64encode(self.signer.sign(canonical(m))).decode()
+        with self.store.tx() as db:
+            n = db.execute("SELECT COUNT(*) FROM mandate_links WHERE root = ?", (root,)).fetchone()[0]
+            if n >= MAX_DELEGATIONS:
+                raise MandateError(f"this task already has {MAX_DELEGATIONS} delegations")
+            db.execute("INSERT INTO mandates VALUES (?, ?, 'confirmed', ?)", (m["id"], json.dumps(m), sig))
+            db.execute("INSERT INTO mandate_links VALUES (?, ?, ?, ?)", (m["id"], parent_id, root, n + 1))
+        return self.get(m["id"])
 
     def validity(self, mid: str, agent: str) -> tuple[bool, str]:
-        """Is this a confirmed, correctly signed, unexpired mandate of this agent? (Not which tools it covers.)"""
-        m = self.get(mid)
+        """Is this a confirmed, correctly signed, unexpired mandate of this agent? (Not which tools it covers.)
+        For a delegated mandate every ancestor must hold too, so revoking one cuts off everything below it."""
+        ok, why = self._node_validity(self.get(mid), agent)
+        if not ok:
+            return False, why
+        nodes = self.chain(mid)
+        if nodes[-1].get("parent"):
+            return False, "delegation chain is broken"
+        for child, parent in zip(nodes, nodes[1:]):
+            ok, why = self._node_validity(parent, parent["agent"])
+            if not ok:
+                return False, f"delegated by {parent['agent']}, whose {why}"
+            if self.is_revoked(child["parent_jti"]):
+                return False, f"delegated by {parent['agent']}, whose token was revoked"
+            wider = widening(child, parent)
+            if wider:
+                return False, f"delegation is wider than its parent: {wider}"
+        return True, "valid"
+
+    def _node_validity(self, m: dict | None, agent: str) -> tuple[bool, str]:
         if not m:
             return False, "unknown mandate"
         if m["status"] != "confirmed":
@@ -210,7 +336,17 @@ class Mandates:
         ok, why = self.validity(mid, agent)
         if not ok:
             return "invalid", why, None
-        m = self.get(mid)
+        nodes = self.chain(mid)
+        for i, m in enumerate(nodes):
+            verdict, reason, value = self._scope(m, tool, args, recipient_arg, intent, counts_as_payment)
+            if verdict != "ok":
+                return verdict, (f"{reason} (limit held by {m['agent']})" if i else reason), value
+        return "ok", "within the task mandate", None
+
+    def _scope(self, m: dict, tool: str, args: dict, recipient_arg: str, intent: str | None,
+               counts_as_payment: bool) -> tuple:
+        """Is this call inside one mandate's tools, payees, caps, budget and recipients?"""
+        mid = m["id"]
         if tool not in m["tools"]:
             return "miss", f"'{tool}' is not part of this task", None
         intent = intent or DEFAULT_INTENT.get(tool)
@@ -242,6 +378,10 @@ class Mandates:
             total = sum((t for _, t in self.usage(mid).values()), Decimal("0"))
             if total + amount > Decimal(m["budget"]):
                 return "miss", f"task budget {m['budget']} would be exceeded", str(amount)
+        if intent == "fetch" and m.get("parent"):  # a delegate only gets the domains it was handed
+            host = (URL_HOST.match(str(args.get("url", ""))) or [None, ""])[1].lower()
+            if host not in m["domains"]:
+                return "miss", f"domain {host[:60]!r} was not delegated", None
         if intent == "email":
             to = str(args.get(recipient_arg, "")).strip().lower()
             if to not in m["recipients"]:

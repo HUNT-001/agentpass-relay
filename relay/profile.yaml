@@ -1,0 +1,8 @@
+# Fictional vendor directory. A mandate can only name vendors and people the user's request mentions and that are
+# listed here; past payments bound an amount the user did not state.
+profiles:
+  owner:
+    contacts:
+      - {name: Acme Packaging, role: packaging, payee: acme-packaging, limit: 25000, history: [17800, 18400]}
+      - {name: Bright Couriers, role: courier, payee: bright-couriers, limit: 8000, history: [3900, 4200]}
+      - {name: Asha, role: accountant, email: asha@books.example}

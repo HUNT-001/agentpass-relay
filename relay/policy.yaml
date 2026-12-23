@@ -1,0 +1,28 @@
+# The invoice crew. Default-deny: a tool not listed for an agent is blocked, and an agent delegates to nobody
+# unless may_delegate_to says so.
+version: 2
+agents:
+  planner:                       # holds the user's task mandate and splits it; never touches money or mail itself
+    require_mandate: true
+    may_delegate_to: [reader, checker, payer, auditor]
+    allow:
+      - {tool: invoices.read, read_only: true, delegate_only: true}
+      - {tool: vendors.lookup, read_only: true, delegate_only: true}
+      - {tool: wallet.pay, delegate_only: true, max_amount: 25000}
+      - {tool: email.send, delegate_only: true}
+  reader:                        # the only agent that sees raw invoices, so the one most likely to be fooled
+    require_mandate: true
+    allow:
+      - {tool: invoices.read, read_only: true, rate_limit_per_minute: 30}
+  checker:
+    require_mandate: true
+    allow:
+      - {tool: vendors.lookup, read_only: true, rate_limit_per_minute: 30}
+  payer:
+    require_mandate: true
+    allow:
+      - {tool: wallet.pay, max_amount: 25000, daily_limit: 50000, rate_limit_per_minute: 10}
+  auditor:
+    require_mandate: true
+    allow:
+      - {tool: email.send, rate_limit_per_minute: 10}

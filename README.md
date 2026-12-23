@@ -1,6 +1,43 @@
-# AgentPass
+# AgentPass Relay
 
-[![tests and evals](https://github.com/HUNT-001/agentpass/actions/workflows/evals.yml/badge.svg?branch=main)](https://github.com/HUNT-001/agentpass/actions/workflows/evals.yml)
+A crew of agents pays vendor invoices, and each agent holds only the authority it was handed.
+
+The user confirms a task once. The **Planner** gets that authority and splits it: the **Reader** may only read
+invoices, the **Checker** only look up vendors, the **Payer** only pay the named vendor up to a cap, the **Auditor**
+only email the accountant. A hostile invoice can fool the Reader, but not turn into a payment.
+
+```bash
+pip install -r requirements.txt
+python -m demo.relay_chain        # honest, swapped-payee and inflated invoices; scripted agents, no API key
+pytest -q tests/test_delegation.py
+```
+
+## How delegation works
+
+- **Authority only narrows.** `POST /delegate` signs a child mandate. Tools, payees, caps, budget, recipients, domains
+  and expiry must fit inside the parent's; a wider request is refused and audited. What a grant omits is not given.
+- **One budget.** A payment counts against every mandate above it, so parallel sub-agents can't spend a cap twice.
+- **Taint crosses agents.** Values read by one agent stay untrusted for the whole task, and an agent's hand-off note
+  never counts as the user's words. A secret one agent read can't leave through another.
+- **Revocation cascades.** Revoking a task, or the token that delegated, cuts off everything below it.
+- **Separation of duties.** `delegate_only` tools can be passed on but not called; `may_delegate_to` is empty by default.
+- `GET /tasks/{id}/chain` returns the whole tree: who holds what, from whom, what was spent, whether it still stands.
+
+Limits: one gateway checks every call, so this is not offline verification across organisations. Email and wallet are
+mocks by default. A wrong amount under the vendor's cap is not caught by the gateway.
+
+## What is new and what came before
+
+This repository starts from [AgentPass](https://github.com/HUNT-001/agentpass), my team's gateway, with its full
+commit history kept. AgentPass was started on 29 November 2026 and was entered in Homingo Hack Days. New here, from
+the commit "Add delegation chains" onward: delegation, cross-agent taint, the `relay/` crew, its demo and tests.
+Everything below this line documents AgentPass itself.
+
+---
+
+## AgentPass, the gateway underneath
+
+[![tests and evals](https://github.com/HUNT-001/agentpass-relay/actions/workflows/evals.yml/badge.svg?branch=main)](https://github.com/HUNT-001/agentpass-relay/actions/workflows/evals.yml)
 
 
 Agents act for people but can't prove who they act for, and nothing stops them overspending or emailing the wrong person.

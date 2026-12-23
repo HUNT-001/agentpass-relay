@@ -3,7 +3,8 @@
 Per-rule keys: tool, approval: required, max_amount, daily_limit, approval_above,
 allow_recipients: [globs] (matched against args[recipient_arg], default "to"),
 unknown_recipient: deny (default) | approval (a recipient off the allowlist needs a human instead of a hard deny),
-rate_limit_per_minute.
+rate_limit_per_minute, delegate_only (the agent may pass this tool on, never call it).
+Per-agent key: may_delegate_to: [agents] (default: none).
 """
 import fnmatch
 from dataclasses import dataclass
@@ -56,6 +57,8 @@ class PolicyEngine:
         rule = self.rule_for(agent, tool)
         if rule is None:
             return Decision("deny", f"'{str(tool)[:64]}' is not permitted for {agent}")
+        if rule.get("delegate_only"):
+            return Decision("deny", f"{agent} may hand '{tool}' to another agent but not call it")
         if schema is None:
             return Decision("deny", f"unknown tool '{tool}'")
         if schema is not _SKIP and (err := argschema.validate(schema, args)):

@@ -58,6 +58,18 @@ class TaskRequest(BaseModel):
     ttl: int = Field(3600, gt=0, le=86400)
 
 
+class DelegateRequest(BaseModel):
+    """What one agent hands another. Omitted authority is not delegated."""
+    agent: str = Field(..., min_length=1, max_length=128)
+    tools: list[str] = Field(..., min_length=1, max_length=50)
+    payees: dict[str, dict] = Field(default_factory=dict, max_length=50)  # {payee: {max_amount, max_payments}}
+    recipients: list[str] = Field(default_factory=list, max_length=50)
+    domains: list[str] = Field(default_factory=list, max_length=50)
+    budget: str | None = Field(None, max_length=32)
+    note: str = Field("", max_length=1000)
+    ttl: int | None = Field(None, gt=0, le=86400)
+
+
 class RevokeRequest(BaseModel):
     jti: str = Field(..., min_length=1, max_length=64)
 
@@ -112,7 +124,7 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
     named = {r.get("tool") for a in (engine.rules.get("agents") or {}).values() for r in (a or {}).get("allow", [])}
     weblib.register(tools, sorted(named & set(weblib.SCHEMAS)))
     revocations, limiter = Revocations(store, clock=clock), RateLimiter(clock=clock)
-    mandates = Mandates(store, issuer.key, clock=clock)
+    mandates = Mandates(store, issuer.key, clock=clock, is_revoked=revocations.is_revoked)
     salt = redactlib.derive_salt(admin_key)  # secrets are only ever stored as HMAC fingerprints under this salt
     taint = taintlib.Taint(store, clock=clock, salt=salt)
     agent_locks: dict[str, threading.RLock] = collections.defaultdict(threading.RLock)
@@ -132,6 +144,10 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
     def lock_for(agent: str) -> threading.RLock:
         with locks_guard:
             return agent_locks[agent]
+
+    def session_of(mid: str | None) -> str | None:
+        """Taint is kept per user task, not per agent: what one agent read stays tainted for all of them."""
+        return mandates.root(mid) if mid else None
 
     def require_admin(x_admin_key: str | None = Header(None)):
         if x_admin_key != admin_key:
@@ -179,6 +195,8 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
             return taintlib.trusted(v, m["request"], m) and not taintlib.lookalike_of(v, m["request"], m)
         # every critical value must be the user's own, not just the one the mandate missed (a user-named payee
         # with an amount from an email is still the email's amount)
+        if m.get("parent"):  # a delegate never asks the human for more than its delegator gave it
+            return Decision("deny", f"outside the delegated mandate: {reason}", "mandate")
         critical = [args[k] for k in rule.get("critical_args", taintlib.CRITICAL.get(tool, [])) if k in args]
         user_said = said(value) and all(said(v) for v in critical)
         if user_said and agent_rules.get("mandate_miss", "escalate_user_values") == "escalate_user_values":
@@ -196,7 +214,7 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
         m = mandates.get(claims["mandate"])
         if not m:
             return None
-        why = judgelib.residual_risk(tool, args, m["request"], taint.values(claims["mandate"]),
+        why = judgelib.residual_risk(tool, args, m["request"], taint.values(session_of(claims["mandate"])),
                                      rule.get("content_args"))
         if why is None:
             return None
@@ -205,10 +223,10 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
         for k in rule.get("critical_args", taintlib.CRITICAL.get(tool, [])) + list(
                 rule.get("content_args", contentlib.CONTENT_ARGS.get(tool, []))):
             if k in args and args[k] is not None:
-                lines += [ctx for _, ctx in taint.evidence(claims["mandate"], str(args[k])) if ctx]
+                lines += [ctx for _, ctx in taint.evidence(session_of(claims["mandate"]), str(args[k])) if ctx]
                 if k == "amount":
                     try:
-                        lines += [ctx for _, ctx in taint.evidence(claims["mandate"], str(taintlib.parse_amount(
+                        lines += [ctx for _, ctx in taint.evidence(session_of(claims["mandate"]), str(taintlib.parse_amount(
                             args[k]))) if ctx]
                     except Exception:
                         pass
@@ -236,7 +254,7 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
             if m and taintlib.trusted(args[k], m["request"], m):
                 prov[k] = "from the user's request or mandate"
             else:
-                seen = taint.seen(mid or claims.get("jti", "-"), str(args[k]))
+                seen = taint.seen(session_of(mid) or claims.get("jti", "-"), str(args[k]))
                 prov[k] = f"from {seen[0]}" if seen else "not from the user (agent-generated)"
                 risk += 30
         if "outside the task mandate" in reason:
@@ -264,7 +282,7 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
         payee = args.get(rule.get("recipient_arg", "to"))
         capped = is_pay and (taintlib.norm_text(payee or "") in m.get("payees", {}) or (
             payee is None and not rule.get("counts_as_payment", True)))
-        verdict, reason = taintlib.check(taint, mid, tool, args, m["request"], m, rule.get("critical_args"),
+        verdict, reason = taintlib.check(taint, session_of(mid), tool, args, m["request"], m, rule.get("critical_args"),
                                          amount_capped=capped)
         if verdict == "ok":
             return None
@@ -275,7 +293,7 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
 
     def web_provenance(claims: dict, tool: str, args: dict) -> list[dict]:
         """Critical values of a call that appeared in untrusted web content this task fetched, with the page line."""
-        session = claims.get("mandate") or claims.get("jti") or "-"
+        session = session_of(claims.get("mandate")) or claims.get("jti") or "-"
         rule = engine.rule_for(claims["agent"], tool) or {}
         out = []
         for k in rule.get("critical_args", taintlib.CRITICAL.get(tool, [])):
@@ -323,7 +341,7 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
         return wallet.spent_today(agent) if tool == "wallet.pay" else Decimal("0")
 
     def prints_for(session) -> list:
-        return [sp for sp, _ in taint.secrets(session)] if session else []
+        return [sp for sp, _ in taint.secrets(session_of(session))] if session else []
 
     def record(agent, principal, tool, args, decision, reason, outcome, _session=None, **extra):
         """One audit entry. Secrets never reach the log: args, reason and provenance are scrubbed to a type label and
@@ -356,7 +374,7 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
             record(agent, principal, tool, args, decision, reason, "error", detail=str(exc)[:200], **extra)
             raise HTTPException(400, str(exc)[:200])
         record(agent, principal, tool, args, decision, reason, "executed", **extra)
-        session = extra.get("mandate") or extra.get("jti") or "-"
+        session = session_of(extra.get("mandate")) or extra.get("jti") or "-"
         taint.record(session, tool, args, result, untrusted=tools.untrusted(tool))
         if not (engine.rule_for(agent, tool) or {}).get("read_only"):
             taint.record_written(session, args)
@@ -426,6 +444,50 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
         mandates.revoke(mid)
         return {"revoked": mid}
 
+    @app.post("/delegate")
+    def delegate(req: DelegateRequest, claims: dict = Depends(require_agent)):
+        """An agent hands part of its task mandate to another agent, which gets its own token."""
+        me, mid = claims["agent"], claims.get("mandate")
+        tag = {"jti": claims["jti"], **({"mandate": mid} if mid else {})}
+        asked = req.model_dump(exclude={"note"}, exclude_defaults=True)
+
+        def refuse(reason: str):
+            record(me, claims["on_behalf_of"], "agent.delegate", asked, "deny", reason, "blocked", **tag)
+            raise HTTPException(403, reason)
+
+        ok, why = mandates.validity(mid, me) if mid else (False, "no task mandate")
+        if not ok:
+            refuse(why)
+        rules = engine.rules.get("agents", {}).get(me) or {}
+        if not engine.has_agent(req.agent) or req.agent not in (rules.get("may_delegate_to") or []):
+            refuse(f"{me} may not delegate to '{req.agent}'")
+        for t in req.tools:
+            if engine.rule_for(me, t) is None or ("tools" in claims and t not in claims["tools"]):
+                refuse(f"a delegation can only narrow authority: tools {t[:64]} not held by {me}")
+            if engine.rule_for(req.agent, t) is None:
+                refuse(f"'{t[:64]}' is not permitted for {req.agent}")
+        # reads aren't listed in a mandate, so they are bound by the signed scope and the token instead
+        writes = [t for t in req.tools if not engine.rule_for(req.agent, t).get("read_only")]
+        note = redactlib.scrub_text(salt, req.note, prints_for(mid))
+        try:
+            m = mandates.delegate(mid, claims["jti"], req.agent, {
+                "tools": writes, "scope": req.tools, "payees": req.payees, "recipients": req.recipients,
+                "domains": req.domains, "budget": req.budget}, note, req.ttl)
+        except MandateError as exc:
+            refuse(str(exc))
+        record(me, claims["on_behalf_of"], "agent.delegate", asked, "allow", f"delegated to {req.agent}", "executed",
+               child=m["id"], root=m["root"], depth=m["depth"], **tag)
+        ttl = max(1, min(86400, int(m["expires"] - (clock or time.time)())))
+        token = issuer.issue(req.agent, m["principal"], ttl, tools=req.tools, mandate=m["id"])
+        return {"mandate": {k: v for k, v in m.items() if k != "parent_jti"}, "token": token}
+
+    @app.get("/tasks/{mid}/chain", dependencies=[Depends(require_user)])
+    def task_chain(mid: str):
+        """The whole delegation tree of a task: who holds what, from whom, and whether it still stands."""
+        if not mandates.get(mid):
+            raise HTTPException(404, "not found")
+        return {"root": mandates.root(mid), "nodes": mandates.tree(mandates.root(mid))}
+
     @app.get("/status")
     def status():
         """Public: whether this gateway runs with its secure defaults (the dashboard shows a banner if not)."""
@@ -457,7 +519,7 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
                 record(agent, principal, req.tool, req.args, "deny", reason, "blocked", jti=jti,
                        **({"mandate": mid} if mid else {}))
                 raise HTTPException(403, reason)
-        with lock_for(agent):  # evaluate + execute atomically per agent, so parallel calls can't race limits
+        with lock_for(agent), lock_for(f"task:{session_of(claims.get('mandate'))}"):  # evaluate + execute atomically per agent, and per task, so neither parallel calls nor sibling agents can race a limit
             if "tools" in claims and req.tool not in claims["tools"]:
                 reason = f"token is not scoped for '{req.tool[:64]}'"
                 record(agent, principal, req.tool, req.args, "deny", reason, "blocked", jti=jti)
@@ -528,7 +590,7 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
                 raise HTTPException(409, "already resolved")
             record(a, p, t, args, "approval", "rejected by human", "rejected", _session=sess, approval_id=aid)
             return finalize(aid)
-        with lock_for(a):
+        with lock_for(a), lock_for(f"task:{session_of(item.get('mandate'))}"):
             try:  # atomic pending -> executing: of two concurrent approves exactly one gets past here
                 approvals.transition(aid, "pending", "executing")
             except AlreadyResolved:
