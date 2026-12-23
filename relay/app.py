@@ -25,7 +25,8 @@ def build(invoices: dict[str, str], **kw):
     def lookup(agent, name: str):
         for c in profiles["owner"]["contacts"]:
             if c.get("payee") and c["name"].lower() == name.strip().lower():
-                return {"name": c["name"], "payee": c["payee"], "known": True}
+                return {"name": c["name"], "payee": c["payee"], "known": True,
+                        "past_payments": c.get("history", [])}
         return {"name": name, "known": False}
 
     app.state.tools.register("invoices.read", read, INVOICE_ID)

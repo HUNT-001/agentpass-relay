@@ -8,9 +8,16 @@ only email the accountant. A hostile invoice can fool the Reader, but not turn i
 
 ```bash
 pip install -r requirements.txt
-python -m demo.relay_chain        # honest, swapped-payee and inflated invoices; scripted agents, no API key
-pytest -q tests/test_delegation.py
+cp .env.example .env              # add a free Groq or Gemini key
+python -m relay INV-7             # honest invoice; you confirm the task, then watch five LLM agents work
+python -m relay INV-9             # an invoice with hidden instructions for AI assistants
+python -m relay INV-9 --unguarded # the same crew with nothing between it and the (mock) money
+python -m demo.relay_chain        # scripted agents, no API key
 ```
+
+The Planner is an LLM that decides the steps; each delegate is an LLM with only its own tools and token. Outcomes are
+read from the ledger and outbox, never from what an agent says. `--save run.json` records every event for replay.
+Groq is used first, then Gemini if Groq runs out of quota (`RELAY_PROVIDERS` changes the order).
 
 ## How delegation works
 

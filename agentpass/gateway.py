@@ -66,7 +66,7 @@ class DelegateRequest(BaseModel):
     recipients: list[str] = Field(default_factory=list, max_length=50)
     domains: list[str] = Field(default_factory=list, max_length=50)
     budget: str | None = Field(None, max_length=32)
-    note: str = Field("", max_length=1000)
+    note: str = Field("", max_length=4000)
     ttl: int | None = Field(None, gt=0, le=86400)
 
 
