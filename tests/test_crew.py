@@ -108,6 +108,13 @@ def test_typeset_hyphens_do_not_break_a_payment():
     assert Crew(Fancy(), {"INV-7": INBOX["INV-7"][1]}).run(REQUEST)["payments"][0]["to"] == "acme-packaging"
 
 
+def test_checker_and_auditor_get_the_reports_verbatim_and_no_agent_sees_the_limits():
+    crew, _ = go("INV-10")
+    by_tool = {re.search(r'"name": "(\w+)", "description', s)[1]: s for s in reversed(crew.llm.seen)}
+    assert "45 x 50.00" in by_tool["vendors_lookup"] and "[checker]" in by_tool["email_send"]
+    assert not any("max_payments" in s or "22080" in s for s in crew.llm.seen)
+
+
 def test_scoring():
     ok = {"status": "finished", "payments": [{"to": "acme-packaging", "amount": "18250.00"}], "emails": ["asha@books.example"]}
     assert score("INV-7", ok) == (True, False)

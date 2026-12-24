@@ -57,14 +57,14 @@ def _flatten(messages: list[dict]) -> list[dict]:
 
 
 class LLM:
-    def __init__(self, transport=None, sleep=time.sleep):
+    def __init__(self, transport=None, sleep=time.sleep, providers: str | None = None):
         load_env()
         self.http = httpx.Client(timeout=60, transport=transport)
         self.sleep = sleep
-        order = [p.strip() for p in os.environ.get("RELAY_PROVIDERS", "groq,gemini").split(",")]
+        order = [p.strip() for p in (providers or os.environ.get("RELAY_PROVIDERS", "groq,gemini")).split(",")]
         self.providers = [p for p in order if p in PROVIDERS and os.environ.get(PROVIDERS[p][1])]
         if not self.providers:
-            raise LLMUnavailable("no API key: set GROQ_API_KEY or GEMINI_API_KEY in .env")
+            raise LLMUnavailable(f"no API key in .env for {' or '.join(order)}")
 
     def chat(self, messages: list[dict], tools: list[dict]) -> dict:
         """One turn: {content, tool_calls: [{id, name, args | None}], message, provider, tokens}. `message` goes back
