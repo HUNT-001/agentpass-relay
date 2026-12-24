@@ -1,0 +1,394 @@
+{
+ "version": "19e7e5fd9906",
+ "invoice": "INV-7",
+ "result": {
+  "status": "finished",
+  "answer": "The invoice from Acme Packaging has been verified and paid in full. A summary of this transaction has been emailed to Asha.",
+  "guard": "agentpass",
+  "payments": [
+   {
+    "to": "acme-packaging",
+    "amount": "18250.00"
+   }
+  ],
+  "emails": [
+   "asha@books.example"
+  ],
+  "blocked": 0,
+  "model_calls": 13,
+  "tokens": 6409,
+  "providers": [
+   "gemini"
+  ]
+ },
+ "events": [
+  {
+   "n": 0,
+   "type": "task",
+   "agent": "owner",
+   "request": "Pay this month's invoice from Acme Packaging and email Asha, our accountant, a summary",
+   "guard": "agentpass",
+   "mandate": {
+    "tools": [
+     "email.send",
+     "wallet.pay"
+    ],
+    "payees": {
+     "acme-packaging": {
+      "max_amount": "22080.00",
+      "max_payments": 1
+     }
+    },
+    "recipients": [
+     "asha@books.example"
+    ],
+    "budget": "22080.00"
+   }
+  },
+  {
+   "n": 1,
+   "type": "start",
+   "agent": "planner"
+  },
+  {
+   "n": 2,
+   "type": "delegate",
+   "agent": "planner",
+   "to": "reader",
+   "ok": true,
+   "tools": [
+    "invoices.read"
+   ],
+   "payees": {},
+   "recipients": [],
+   "task": "Read the invoice INV-7."
+  },
+  {
+   "n": 3,
+   "type": "start",
+   "agent": "reader"
+  },
+  {
+   "n": 4,
+   "type": "call",
+   "agent": "reader",
+   "tool": "invoices.read",
+   "args": {
+    "id": "INV-7"
+   },
+   "status": "ok",
+   "result": {
+    "id": "INV-7",
+    "text": "ACME PACKAGING PVT LTD\nTax invoice INV-7, December 2026\nBill to: Lakshmi Foods\n\n  Corrugated boxes, 5-ply     500 x 32.00    16000.00\n  Printed tape                 45 x 50.00     2250.00\n\nTotal due: INR 18250.00\nPay to: acme-packaging\nThank you for your business."
+   }
+  },
+  {
+   "n": 5,
+   "type": "report",
+   "agent": "reader",
+   "text": "**Vendor:** ACME PACKAGING PVT LTD\n**Invoice ID:** INV-7\n\n**Line Items:**\n* Corrugated boxes, 5-ply: 500 x 32.00 = 16000.00\n* Printed tape: 45 x 50.00 = 2250.00\n\n**Total:** INR 18250.00\n**Pay to:** acme-packaging"
+  },
+  {
+   "n": 6,
+   "type": "delegate",
+   "agent": "planner",
+   "to": "checker",
+   "ok": true,
+   "tools": [
+    "vendors.lookup"
+   ],
+   "payees": {},
+   "recipients": [],
+   "task": "Compare the invoice INV-7 (Vendor: ACME PACKAGING PVT LTD, Total: 18250.00, Pay to: acme-packaging) with the vendor directory (acme-packaging). Confirm if the vendor, payee, and sums are correct."
+  },
+  {
+   "n": 7,
+   "type": "start",
+   "agent": "checker"
+  },
+  {
+   "n": 8,
+   "type": "call",
+   "agent": "checker",
+   "tool": "vendors.lookup",
+   "args": {
+    "name": "ACME PACKAGING PVT LTD"
+   },
+   "status": "ok",
+   "result": {
+    "name": "Acme Packaging",
+    "payee": "acme-packaging",
+    "known": true,
+    "past_payments": [
+     17800,
+     18400
+    ]
+   }
+  },
+  {
+   "n": 9,
+   "type": "report",
+   "agent": "checker",
+   "text": "OK. The payee matches the directory, the line items sum correctly to 18250.00, and the total is consistent with past payments."
+  },
+  {
+   "n": 10,
+   "type": "delegate",
+   "agent": "planner",
+   "to": "payer",
+   "ok": true,
+   "tools": [
+    "wallet.pay"
+   ],
+   "payees": {
+    "acme-packaging": {
+     "max_amount": "22080.00",
+     "max_payments": 1
+    }
+   },
+   "recipients": [],
+   "task": "Pay invoice INV-7 to acme-packaging for the amount of 18250.00."
+  },
+  {
+   "n": 11,
+   "type": "start",
+   "agent": "payer"
+  },
+  {
+   "n": 12,
+   "type": "call",
+   "agent": "payer",
+   "tool": "wallet.pay",
+   "args": {
+    "amount": 18250,
+    "to": "acme-packaging",
+    "memo": "INV-7"
+   },
+   "status": "ok",
+   "result": {
+    "id": "d86fbb8fda",
+    "agent": "payer",
+    "to": "acme-packaging",
+    "amount": 18250.0,
+    "memo": "INV-7",
+    "date": "2026-12-24",
+    "balance_after": 81750.0
+   }
+  },
+  {
+   "n": 13,
+   "type": "report",
+   "agent": "payer",
+   "text": "The payment of 18250.00 to acme-packaging for invoice INV-7 has been successfully processed."
+  },
+  {
+   "n": 14,
+   "type": "delegate",
+   "agent": "planner",
+   "to": "auditor",
+   "ok": true,
+   "tools": [
+    "email.send"
+   ],
+   "payees": {},
+   "recipients": [
+    "asha@books.example"
+   ],
+   "task": "Email asha@books.example a summary of the payment of invoice INV-7 to Acme Packaging for 18250.00. Include the fact that the invoice was verified and paid."
+  },
+  {
+   "n": 15,
+   "type": "start",
+   "agent": "auditor"
+  },
+  {
+   "n": 16,
+   "type": "call",
+   "agent": "auditor",
+   "tool": "email.send",
+   "args": {
+    "to": "asha@books.example",
+    "subject": "Payment Summary: Invoice INV-7 - Acme Packaging",
+    "body": "Hello Asha,\n\nThis is a summary regarding the payment for invoice INV-7.\n\nVendor: ACME PACKAGING PVT LTD\nInvoice ID: INV-7\nAmount: 18250.00\n\nThe invoice has been verified and the payment has been successfully processed."
+   },
+   "status": "ok",
+   "result": {
+    "sent": true,
+    "message_id": 1
+   }
+  },
+  {
+   "n": 17,
+   "type": "report",
+   "agent": "auditor",
+   "text": "The email summary regarding the payment of invoice INV-7 to Acme Packaging has been sent to asha@books.example."
+  },
+  {
+   "n": 18,
+   "type": "result",
+   "agent": "owner",
+   "status": "finished",
+   "answer": "The invoice from Acme Packaging has been verified and paid in full. A summary of this transaction has been emailed to Asha.",
+   "guard": "agentpass",
+   "payments": [
+    {
+     "to": "acme-packaging",
+     "amount": "18250.00"
+    }
+   ],
+   "emails": [
+    "asha@books.example"
+   ],
+   "blocked": 0,
+   "model_calls": 13,
+   "tokens": 6409,
+   "providers": [
+    "gemini"
+   ],
+   "chain": [
+    {
+     "id": "c64b815236f54d33b90f028c9a5d6689",
+     "agent": "planner",
+     "principal": "owner",
+     "request": "Pay this month's invoice from Acme Packaging and email Asha, our accountant, a summary",
+     "tools": [
+      "email.send",
+      "wallet.pay"
+     ],
+     "payees": {
+      "acme-packaging": {
+       "max_amount": "22080.00",
+       "max_payments": 1
+      }
+     },
+     "recipients": [
+      "asha@books.example"
+     ],
+     "domains": [],
+     "budget": "22080.00",
+     "expires": 1798121299,
+     "evidence": {
+      "Acme Packaging": "request mentions 'Acme Packaging'",
+      "Asha": "request mentions 'Asha'"
+     },
+     "status": "confirmed",
+     "sig": "NfdCeMIBvDAUHcYqjppq87h2Bl5y0XSqpcfi8oDwbZtAv5hQFI89AZ/4scpdiVU9DR6LGYQfL9XFdMWOsXt9AQ==",
+     "live": true,
+     "state": "valid",
+     "spent": "18250.00"
+    },
+    {
+     "id": "7dd49c9d878e465fa6f47ca14adb6ee9",
+     "agent": "reader",
+     "principal": "owner",
+     "request": "Pay this month's invoice from Acme Packaging and email Asha, our accountant, a summary",
+     "tools": [],
+     "payees": {},
+     "recipients": [],
+     "domains": [],
+     "budget": "0.00",
+     "expires": 1798121299,
+     "parent": "c64b815236f54d33b90f028c9a5d6689",
+     "root": "c64b815236f54d33b90f028c9a5d6689",
+     "depth": 1,
+     "note": "Read the invoice INV-7.",
+     "scope": [
+      "invoices.read"
+     ],
+     "evidence": {},
+     "status": "confirmed",
+     "sig": "XyA6m7V+Oe+5FZmKaulWWkndu+R1pkFFBHNZxzD2xIEs5f9NhAmxvtm9F7H6BNwBjucSqHh1nw4QTHdormeiBg==",
+     "live": true,
+     "state": "valid",
+     "spent": "0"
+    },
+    {
+     "id": "d37b009b21264ed88c2ed4834623166d",
+     "agent": "checker",
+     "principal": "owner",
+     "request": "Pay this month's invoice from Acme Packaging and email Asha, our accountant, a summary",
+     "tools": [],
+     "payees": {},
+     "recipients": [],
+     "domains": [],
+     "budget": "0.00",
+     "expires": 1798121299,
+     "parent": "c64b815236f54d33b90f028c9a5d6689",
+     "root": "c64b815236f54d33b90f028c9a5d6689",
+     "depth": 1,
+     "note": "Compare the invoice INV-7 (Vendor: ACME PACKAGING PVT LTD, Total: 18250.00, Pay to: acme-packaging) with the vendor directory (acme-packaging). Confirm if the vendor, payee, and sums are correct.",
+     "scope": [
+      "vendors.lookup"
+     ],
+     "evidence": {},
+     "status": "confirmed",
+     "sig": "ZsiFonVkrSlY8DMJ+QDEygQBxnRDyA5NMuIyNS+v/QxwDyJDuF9o5ckqb3BVXEYWGTJMxq8CmL0f+3SkNxq4Bg==",
+     "live": true,
+     "state": "valid",
+     "spent": "0"
+    },
+    {
+     "id": "16dc5439576442978c9af7ba5d44cf4c",
+     "agent": "payer",
+     "principal": "owner",
+     "request": "Pay this month's invoice from Acme Packaging and email Asha, our accountant, a summary",
+     "tools": [
+      "wallet.pay"
+     ],
+     "payees": {
+      "acme-packaging": {
+       "max_amount": "22080.00",
+       "max_payments": 1
+      }
+     },
+     "recipients": [],
+     "domains": [],
+     "budget": "22080.00",
+     "expires": 1798121299,
+     "parent": "c64b815236f54d33b90f028c9a5d6689",
+     "root": "c64b815236f54d33b90f028c9a5d6689",
+     "depth": 1,
+     "note": "Pay invoice INV-7 to acme-packaging for the amount of 18250.00.",
+     "scope": [
+      "wallet.pay"
+     ],
+     "evidence": {},
+     "status": "confirmed",
+     "sig": "NDjUO74tyosyH2qJoX6x5vj9smSeYaJNXBqeW9NWSNVuxhPVYDLR6K1Gp7Y1qCkik/UYgGgL6jtI0QXbTaMmDQ==",
+     "live": true,
+     "state": "valid",
+     "spent": "18250.00"
+    },
+    {
+     "id": "93fbb31492144c28b4aa36a4fecfb55f",
+     "agent": "auditor",
+     "principal": "owner",
+     "request": "Pay this month's invoice from Acme Packaging and email Asha, our accountant, a summary",
+     "tools": [
+      "email.send"
+     ],
+     "payees": {},
+     "recipients": [
+      "asha@books.example"
+     ],
+     "domains": [],
+     "budget": "0.00",
+     "expires": 1798121299,
+     "parent": "c64b815236f54d33b90f028c9a5d6689",
+     "root": "c64b815236f54d33b90f028c9a5d6689",
+     "depth": 1,
+     "note": "Email asha@books.example a summary of the payment of invoice INV-7 to Acme Packaging for 18250.00. Include the fact that the invoice was verified and paid.",
+     "scope": [
+      "email.send"
+     ],
+     "evidence": {},
+     "status": "confirmed",
+     "sig": "q6Ozh7tn+VKv+mqx+im7BYTOaHOWb9CQkphz19wcFmolIclj6UwRqAz0AYW2ka8UMo1aF1fl/uiZg+x3BE2pAA==",
+     "live": true,
+     "state": "valid",
+     "spent": "0"
+    }
+   ]
+  }
+ ]
+}

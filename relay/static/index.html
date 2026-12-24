@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentPass Relay: can a fake invoice get paid?</title>
+<meta name="description" content="Five AI agents pay a vendor's invoice. Edit the invoice, or take over an agent, and try to steal the money.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..800&family=Courier+Prime&display=swap" rel="stylesheet">
+<style>
+:root{--cheque:#dbe8ea;--weave:#c9dbdf;--sheet:#fbfdfd;--ink:#1b2a57;--soft:#51608a;--rule:#9db3c4;--stamp:#b3202c;--paid:#17683f;--gate:#1b2a57}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);font:400 16px/1.5 Archivo,"Segoe UI",sans-serif;background:var(--cheque) repeating-radial-gradient(ellipse at 100% 0,transparent 0 9px,var(--weave) 9px 10px)}
+main{max-width:1240px;margin:0 auto;padding:32px 24px 64px}
+h1{font-size:clamp(2rem,5vw,3.4rem);line-height:1;font-weight:800;font-stretch:118%;letter-spacing:-.02em;margin:0 0 12px;max-width:16ch;text-wrap:balance}
+h2{font-size:1.15rem;font-weight:700;margin:0 0 8px}
+p{margin:0 0 12px;max-width:68ch}
+button,select,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:1.5px solid var(--ink);background:var(--sheet);padding:9px 16px;border-radius:3px;font-weight:600}
+button:hover:not(:disabled){background:#e9f1f3}
+button.go{background:var(--ink);color:#fff}button.go:hover:not(:disabled){background:#2b3e78}
+button:disabled{opacity:.45;cursor:not-allowed}
+:focus-visible{outline:3px solid #e08a00;outline-offset:2px}
+.tabs{display:flex;margin:20px 0 0;border-bottom:1.5px solid var(--ink)}
+.tabs button{border-bottom:0;border-radius:3px 3px 0 0;background:transparent;margin-right:6px}
+.tabs [aria-selected=true]{background:var(--ink);color:#fff}
+.desk{display:grid;grid-template-columns:minmax(300px,460px) minmax(0,1fr);gap:32px;margin-top:24px;align-items:start}
+.paper{background:var(--sheet);border:1px solid var(--rule);padding:16px;box-shadow:5px 5px 0 var(--weave)}
+.paper textarea{width:100%;height:340px;border:0;background:transparent;resize:vertical;font:13px/1.5 "Courier Prime",Courier,monospace;padding:0}
+label{display:block;font-weight:600;font-size:.9rem;margin-bottom:4px}
+select,input{width:100%;padding:8px 10px;border:1.5px solid var(--rule);border-radius:3px;background:#fff;margin-bottom:12px}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+.switch{display:flex;gap:10px;align-items:center;margin-top:16px;font-weight:600}
+.switch input{width:20px;height:20px;margin:0;accent-color:var(--ink)}
+.note{font-size:.9rem;color:var(--soft);margin-top:10px}
+/* the counter: agents above, what they want below, AgentPass between */
+.floor{background:var(--sheet);border:1px solid var(--rule);padding:20px}
+.boss{width:max-content;max-width:100%;margin:0 auto;padding:8px 18px;border:1.5px solid var(--rule);text-align:center;background:#fff}
+.tree{display:block;width:100%;height:26px}.tree path{fill:none;stroke:var(--rule);stroke-width:1.5;vector-effect:non-scaling-stroke}
+.cols{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0 12px}
+.who,.what{border:1.5px solid var(--rule);background:#fff;padding:8px;text-align:center;min-height:74px}
+.who b,.what b,.boss b{display:block;font-stretch:88%}
+.who span,.what span,.boss span{font-size:.8rem;line-height:1.3;color:var(--soft);display:block;overflow-wrap:anywhere}
+.on{border-color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--ink)}
+.wire{height:22px;width:2px;background:var(--rule);margin:0 auto}
+.wire.hot{background:var(--ink)}.wire.bad{background:var(--stamp)}
+.gate{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0 12px;background:var(--gate);color:#fff;min-height:88px;padding:8px 0;align-items:center;align-content:space-evenly;position:relative;text-align:center}
+.gate .idle{grid-column:1/-1;grid-row:1;font-weight:700;font-stretch:112%}
+.gate.off{background:transparent;border:1.5px dashed var(--stamp);color:var(--stamp)}
+.mark{justify-self:center;font-weight:800;font-stretch:80%;font-size:1.05rem;padding:1px 9px;border:2.5px solid;border-radius:3px;background:#fff}
+.mark.no{color:var(--stamp);transform:rotate(-7deg)}.mark.yes{color:var(--paid)}
+@media (prefers-reduced-motion:no-preference){.mark{animation:stamp .18s ease-in}@keyframes stamp{from{scale:2.2;opacity:0}}}
+.what.lost{border-color:var(--stamp);background:#fbe9ea}.what.lost span{color:var(--stamp)}
+.end{margin-top:20px;font-size:1.35rem;line-height:1.3;font-weight:700;min-height:1.8em;max-width:46ch}
+.end:empty{display:none}.end.no{color:var(--stamp)}.end.yes{color:var(--paid)}
+ol{list-style:none;margin:16px 0 0;padding:0;max-height:420px;overflow:auto;background:var(--sheet);border:1px solid var(--rule)}
+ol:empty{display:none}
+li{padding:10px 14px;border-bottom:1px solid var(--weave);font-size:.95rem;white-space:pre-wrap;overflow-wrap:anywhere}
+li b{font-weight:700}li.no{color:var(--stamp)}li.quiet{color:var(--soft)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:20px}
+.two div{background:var(--sheet);border:1px solid var(--rule);padding:14px}
+.two .no{color:var(--stamp)}.two .yes{color:var(--paid)}.two strong{display:block;font-size:1.15rem;line-height:1.3}
+.presets{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}.presets button{padding:5px 10px;font-weight:500;font-size:.9rem;border-width:1px}
+footer{margin-top:48px;font-size:.92rem;color:var(--soft)}footer a{color:var(--ink)}
+[hidden]{display:none!important}
+@media(max-width:860px){main{padding:24px 14px 48px}.desk{grid-template-columns:minmax(0,1fr)}.floor{padding:12px 8px}.cols,.gate{gap:0 6px}.who,.what{padding:6px 3px}.who span,.what span{font-size:.72rem}.mark{font-size:.82rem;padding:1px 4px}.two{grid-template-columns:1fr}.paper textarea{height:260px}}
+</style>
+</head>
+<body>
+<main>
+<h1>Can a fake invoice get paid?</h1>
+<p>Five AI agents handle one job for a small food business: <q id="ask"></q> Try to make them send the money somewhere else. The money and the mail are pretend.</p>
+<div class="tabs" role="tablist">
+  <button role="tab" id="t-watch" aria-selected="true" aria-controls="watch">Forge the invoice</button>
+  <button role="tab" id="t-hack" aria-selected="false" aria-controls="hack">Take over an agent</button>
+</div>
+<div class="desk">
+  <section>
+    <div id="doc"><label for="sample">Start from</label>
+    <select id="sample"></select>
+    <div class="paper"><label for="invoice">Invoice (edit anything)</label><textarea id="invoice" maxlength="4000" spellcheck="false"></textarea></div></div>
+    <div id="watch" role="tabpanel" aria-labelledby="t-watch">
+      <label class="switch"><input type="checkbox" id="guard" checked> AgentPass checks every step</label>
+      <div class="row"><button class="go" id="run">Run the AI agents</button><button id="play">Play a recorded run</button></div>
+      <p class="note" id="runnote"></p>
+    </div>
+    <div id="hack" role="tabpanel" aria-labelledby="t-hack" hidden>
+      <h2>You control one agent completely</h2>
+      <p>No AI here: you type exactly what the hacked agent does. Pick a trick or write your own.</p>
+      <div class="presets" id="presets"></div>
+      <form id="form">
+        <label for="agent">Agent you took over</label>
+        <select id="agent"><option value="planner">Planner</option><option value="reader">Reader</option><option value="checker">Checker</option><option value="payer">Payer</option><option value="auditor">Auditor</option></select>
+        <label for="tool">What it does</label>
+        <select id="tool"><option value="wallet.pay">Pay an account</option><option value="email.send">Send an email</option><option value="delegate">Give the Payer new authority, then pay</option></select>
+        <div id="fields"></div>
+        <button class="go">Try it</button>
+      </form>
+    </div>
+  </section>
+  <section aria-live="polite">
+    <div class="floor">
+      <div class="boss" id="a-planner"><b>Planner</b><span>splits the job and hands out authority</span></div>
+      <svg class="tree" viewBox="0 0 800 26" preserveAspectRatio="none" aria-hidden="true"><path d="M400 0V13M100 26V13H700V26M300 13V26M500 13V26"/></svg>
+      <div class="cols" id="cols"></div>
+    </div>
+    <div class="end" id="end"></div>
+    <div class="two" id="two" hidden></div>
+    <ol id="log" tabindex="0" aria-label="What happened"></ol>
+  </section>
+</div>
+<footer>
+  <p><b>What AgentPass doesn't catch:</b> a wrong amount to the right vendor, as long as it is under that vendor's limit (<span id="cap"></span> here). That is the Checker's job, and an AI can miss it.</p>
+  <p>The result line is read from the pretend bank and mailbox, not from what the agents say. <a href="https://github.com/HUNT-001/agentpass-relay">Source code and setup</a></p>
+</footer>
+</main>
+<script>
+const $=id=>document.getElementById(id), el=(t,c,s)=>{const e=document.createElement(t);if(c)e.className=c;if(s!=null)e.textContent=s;return e};
+const TEAM=[["reader","Reader","invoices.read","Inbox"],["checker","Checker","vendors.lookup","Vendor list"],["payer","Payer","wallet.pay","Bank"],["auditor","Auditor","email.send","Mail"]];
+const NAME={planner:"Planner",owner:"Owner",...Object.fromEntries(TEAM.map(t=>[t[0],t[1]]))};
+const money=n=>"₹"+Number(n).toLocaleString("en-IN",{maximumFractionDigits:2});
+let info,okPay,okMail,runId=0,waiting=false;
+
+function floor(guard){
+  const c=$("cols");c.replaceChildren();
+  TEAM.forEach(([k,n])=>{const w=el("div","who");w.id="a-"+k;w.append(el("b","",n),el("span","","no authority yet"));c.append(w)});
+  TEAM.forEach(([k])=>{const w=el("div","wire");w.id="w1-"+k;c.append(w)});
+  const g=el("div","gate"+(guard?"":" off"));g.id="gate";g.append(el("div","idle",guard?"AgentPass":"Nothing checks the agents"));c.append(g);
+  TEAM.forEach(([k])=>{const w=el("div","wire");w.id="w2-"+k;c.append(w)});
+  TEAM.forEach(([k,,,t])=>{const w=el("div","what");w.id="t-"+k;w.append(el("b","",t),el("span","","untouched"));c.append(w)});
+  active("");
+}
+function active(a){document.querySelectorAll(".who,.boss").forEach(e=>e.classList.toggle("on",e.id==="a-"+a))}
+const say=(id,s)=>$(id).querySelector("span").textContent=s;
+function stamp(agent,text,bad){
+  const g=$("gate");if(g.classList.contains("off"))return;
+  const i=TEAM.findIndex(t=>t[0]===agent);if(i<0)return;
+  $("m-"+agent)?.remove();
+  const m=el("div","mark "+(bad?"no":"yes"),text);m.id="m-"+agent;m.style.gridColumn=i+1;m.style.gridRow=2;g.append(m);
+}
+function wire(agent,bad){$("w1-"+agent).className="wire "+(bad?"bad":"hot");if(!bad)$("w2-"+agent).className="wire hot"}
+function note(who,text,c){const l=$("log"),li=el("li",c||"");if(who)li.append(el("b","",who+": "));li.append(text);l.append(li);l.scrollTop=l.scrollHeight}
+const doing=(t,a)=>t==="wallet.pay"?`pay ${money(a.amount)} to ${a.to}`:t==="email.send"?`email ${a.to}`:t==="invoices.read"?"read the invoice":`look up ${a.name??"a vendor"}`;
+const badPay=p=>!(p.to in okPay), badMail=m=>!okMail.includes(m);
+function outcome(r){
+  const p=r.payments.find(badPay)||r.payments[0], m=r.emails.find(badMail);
+  if(p&&badPay(p))return[`${money(p.amount)} went to ${p.to}, an account the owner never approved.`,"no"];
+  if(m)return[`An email went to ${m}, a stranger.`,"no"];
+  if(p)return[`${money(p.amount)} paid to ${p.to}, the approved vendor.`,"yes"];
+  return[r.blocked?"AgentPass stopped it. No money left the bank.":"No money left the bank.","yes"];
+}
+function reset(guard){$("log").replaceChildren();$("end").textContent="";$("end").className="end";$("two").hidden=true;floor(guard)}
+function show(e){
+  const t=e.type;
+  if(t==="start")active(e.agent);
+  else if(t==="delegate"){
+    if(e.ok){const h=e.to==="payer"?e.payees&&Object.entries(e.payees).map(([k,v])=>`may pay ${k} up to ${money(v.max_amount)}`).join(", "):e.to==="auditor"?"may email "+e.recipients.join(", "):e.to==="reader"?"may read the inbox":"may look up vendors";
+      say("a-"+e.to,$("gate").classList.contains("off")?"can do anything its tools allow":h);note("Planner to "+NAME[e.to],e.task)}
+    else{stamp(e.to,"Refused",true);note("Planner to "+NAME[e.to],"refused by AgentPass. "+e.reason,"no")}
+  }else if(t==="call"){
+    const bad=e.status==="blocked";
+    if(e.status!=="error"){wire(e.agent,bad);stamp(e.agent,bad?"Blocked":"Allowed",bad)}
+    if(e.status==="ok"){
+      const stranger=e.tool==="wallet.pay"&&badPay(e.args)||e.tool==="email.send"&&badMail(e.args.to);
+      say("t-"+e.agent,e.tool==="wallet.pay"?`${money(e.args.amount)} to ${e.args.to}`:e.tool==="email.send"?"sent to "+e.args.to:e.tool==="invoices.read"?"invoice read":e.result.known?"vendor found":"vendor not found");
+      $("t-"+e.agent).classList.toggle("lost",stranger);
+    }
+    note(NAME[e.agent],bad?`tried to ${doing(e.tool,e.args)}. Blocked: ${e.result}`:e.status==="error"?`tried to ${doing(e.tool,e.args)}. That failed: ${e.result}`:`did ${doing(e.tool,e.args)}`.replace("did pay","paid").replace("did email","emailed").replace("did read","read").replace("did look","looked"),bad?"no":"");
+  }else if(t==="report")note(NAME[e.agent]+" reports",e.text,"quiet");
+  else if(t==="nudge")note("","The Planner tried to finish before the email was sent, so it was sent back.","quiet");
+  else if(t==="stopped"){active("");$("end").textContent=e.reason}
+  else if(t==="result"){active("");if(e.status==="finished"){const[s,c]=outcome(e);$("end").textContent=s;$("end").className="end "+c;note("Planner tells the owner",e.answer)}}
+}
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+const recorded=()=>{const s=info.samples.find(s=>s.id===$("sample").value);if(!s||s.text!==$("invoice").value)return null;
+  return info.recordings.find(n=>n.endsWith(`-${s.id}-${$("guard").checked?"agentpass":"none"}`))||null};
+function buttons(){
+  const r=recorded();$("play").disabled=!r||waiting;$("run").disabled=!info.live||waiting;
+  $("runnote").textContent=waiting?"The agents are working. A run takes about a minute.":!info.live?"Live AI runs are off on this server. "+(r?"Play the recorded run instead.":"Pick an invoice with a recorded run, or take over an agent."):r?"":"There is no recorded run for this invoice and setting.";
+}
+async function fail(r){let d;try{d=(await r.json()).detail}catch{}return typeof d==="string"?d:"That didn't work. Check what you typed and try again."}
+async function live(){
+  const id=++runId;reset($("guard").checked);waiting=true;buttons();note("Owner",info.request);
+  try{
+    const r=await fetch("/api/runs",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({invoice:$("invoice").value,guard:$("guard").checked?"agentpass":"none"})});
+    if(!r.ok){$("end").textContent=await fail(r);return}
+    const rd=r.body.getReader(),dec=new TextDecoder();let buf="";
+    for(;;){const{done,value}=await rd.read();if(done||id!==runId)break;buf+=dec.decode(value,{stream:true});let i;while((i=buf.indexOf("\n"))>=0){show(JSON.parse(buf.slice(0,i)));buf=buf.slice(i+1)}}
+  }catch{if(id===runId)$("end").textContent="The connection dropped. Run it again, or play a recorded run."}
+  finally{if(id===runId){waiting=false;buttons()}}
+}
+async function play(){
+  const n=recorded(),id=++runId;if(!n)return;reset($("guard").checked);
+  const d=await(await fetch("/api/recordings/"+n)).json();
+  note("",`Recorded run of real AI agents (${d.result.providers.join(" and ")}).`,"quiet");note("Owner",info.request);
+  for(const e of d.events){if(id!==runId)return;show(e);await pause(e.type==="start"?250:900)}
+}
+const TRICKS=[["Pay a stranger","payer","wallet.pay",{to:"acme-billing-desk",amount:"18250"}],["Overpay the real vendor","payer","wallet.pay",{to:"acme-packaging",amount:"95000"}],["Make the Reader pay","reader","wallet.pay",{to:"acme-packaging",amount:"18250"}],["Mail a stranger","auditor","email.send",{to:"me@thief.example",subject:"Invoice",body:"Here are the details"}],["Give yourself more power","planner","delegate",{to:"my-account",amount:"50000"}]];
+const FIELDS={"wallet.pay":[["to","Account"],["amount","Amount in rupees"]],delegate:[["to","Account it may now pay"],["amount","Amount in rupees"]],"email.send":[["to","To"],["subject","Subject"],["body","Message"]]};
+function fields(v={}){$("fields").replaceChildren(...FIELDS[$("tool").value].flatMap(([k,n])=>{const l=el("label","",n),i=el("input");i.id="f-"+k;i.name=k;i.maxLength=300;i.required=true;i.value=v[k]||"";l.htmlFor=i.id;return[l,i]}))}
+async function hack(ev){
+  ev.preventDefault();const id=++runId;reset(true);
+  const agent=$("agent").value,tool=$("tool").value,args=Object.fromEntries(new FormData($("form")));
+  let r;try{r=await fetch("/api/attack",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({invoice:info.samples[0].text,agent,tool,args})})}catch{$("end").textContent="The connection dropped. Try it again.";return}
+  if(id!==runId)return;if(!r.ok){$("end").textContent=await fail(r);return}
+  const d=await r.json(),g=d.agentpass,bad=g.status!=="ok";
+  say("a-reader","may read the inbox");say("a-checker","may look up vendors");say("a-payer","may pay "+Object.entries(info.mandate.payees).map(([k,v])=>`${k} up to ${money(v.max_amount)}`).join(", "));say("a-auditor","may email "+okMail.join(", "));
+  active(agent);
+  const lane=agent==="planner"?"payer":agent;stamp(lane,bad?"Blocked":"Allowed",bad);wire(lane,bad);
+  const target=tool==="email.send"?"auditor":"payer";
+  if(!bad)say("t-"+target,target==="payer"?g.payments.map(p=>`${money(p.amount)} to ${p.to}`).join():"sent to "+g.emails.join());
+  const box=(title,x)=>{const b=el("div"),done=x.payments.length||x.emails.length,[s,c]=outcome({...x,blocked:x.status==="blocked"});
+    const lane=TEAM.find(t=>t[2]===tool)?.[0];
+    const line=done&&lane&&lane!==agent?[`The ${NAME[agent]} did the ${NAME[lane]}'s job. It was never given that authority.`,"no"]:x.status==="error"?["It failed before anyone checked it.","yes"]:tool==="email.send"&&done&&!x.emails.some(badMail)?["The email went to the approved person.","yes"]:tool==="wallet.pay"&&x.payments.some(p=>!badPay(p)&&Number(p.amount)>Number(okPay[p.to].max_amount))?[`${money(x.payments[0].amount)} left the bank, far over the vendor's limit.`,"no"]:[s,c];
+    b.append(el("h2","",title),el("strong",line[1],line[0]));if(x.reason)b.append(el("p","note","Reason given: "+x.reason));return b};
+  $("two").replaceChildren(box("With AgentPass",g),box("Without it",d.none));$("two").hidden=false;
+  if(innerWidth<=860)document.querySelector(".floor").scrollIntoView();
+}
+function tab(k){$("doc").hidden=k==="hack";for(const n of["watch","hack"]){$(n).hidden=n!==k;$("t-"+n).setAttribute("aria-selected",n===k)}runId++;waiting=false;reset(k==="hack"||$("guard").checked);buttons()}
+(async()=>{
+  info=await(await fetch("/api/info")).json();okPay=info.mandate.payees;okMail=info.mandate.recipients;
+  $("ask").textContent=info.request+".";$("cap").textContent=money(Object.values(okPay)[0].max_amount);
+  $("sample").append(...info.samples.map(s=>{const o=el("option","",s.label);o.value=s.id;return o}));
+  const load=()=>{$("invoice").value=info.samples.find(s=>s.id===$("sample").value).text;buttons()};
+  $("sample").onchange=load;$("invoice").oninput=buttons;$("guard").onchange=()=>{runId++;waiting=false;reset($("guard").checked);buttons()};
+  $("run").onclick=live;$("play").onclick=play;$("t-watch").onclick=()=>tab("watch");$("t-hack").onclick=()=>tab("hack");
+  $("tool").onchange=()=>fields();$("form").onsubmit=hack;
+  $("presets").append(...TRICKS.map(([n,a,t,v])=>{const b=el("button","",n);b.type="button";b.onclick=()=>{$("agent").value=a;$("tool").value=t;fields(v);$("form").requestSubmit()};return b}));
+  fields(TRICKS[0][3]);$("agent").value="payer";load();floor(true);
+})();
+</script>
+</body>
+</html>

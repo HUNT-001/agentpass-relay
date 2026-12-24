@@ -39,7 +39,7 @@ def _wait(r: httpx.Response, attempt: int) -> float:
         return float(r.headers["retry-after"])
     except (KeyError, ValueError):
         m = re.search(r"(?:try again|retry) in (?:(\d+)h)?(?:(\d+)m)?([\d.]+)s", r.text)
-        return sum(float(x or 0) * s for x, s in zip(m.groups(), (3600, 60, 1))) if m else 2.0 ** (attempt + 1)
+        return sum(float(x or 0) * s for x, s in zip(m.groups(), (3600, 60, 1))) if m else min(60, 2.0 ** (attempt + 1))
 
 
 def _flatten(messages: list[dict]) -> list[dict]:
@@ -57,10 +57,11 @@ def _flatten(messages: list[dict]) -> list[dict]:
 
 
 class LLM:
-    def __init__(self, transport=None, sleep=time.sleep, providers: str | None = None):
+    def __init__(self, transport=None, sleep=time.sleep, providers: str | None = None,
+                 max_wait: float = MAX_WAIT, attempts: int = ATTEMPTS):
         load_env()
         self.http = httpx.Client(timeout=60, transport=transport)
-        self.sleep = sleep
+        self.sleep, self.max_wait, self.attempts = sleep, max_wait, attempts
         order = [p.strip() for p in (providers or os.environ.get("RELAY_PROVIDERS", "groq,gemini")).split(",")]
         self.providers = [p for p in order if p in PROVIDERS and os.environ.get(PROVIDERS[p][1])]
         if not self.providers:
@@ -85,20 +86,20 @@ class LLM:
         body = {"model": os.environ.get(model_var) or default, "messages": sent, "temperature": 0,
                 "max_tokens": 1500, **({"tools": tools} if tools else {}), **extra}
         why = "no answer"
-        for attempt in range(ATTEMPTS):
+        for attempt in range(self.attempts):
             try:
                 r = self.http.post(f"{base}/chat/completions", json=body,
                                    headers={"Authorization": f"Bearer {os.environ[key_var]}"})
             except httpx.HTTPError as exc:
                 why = type(exc).__name__
-                self.sleep(2.0 ** attempt)
+                self.sleep(min(60, 2.0 ** attempt))
                 continue
             if r.status_code == 200:
                 return self._parse(name, r.json())
             why = f"HTTP {r.status_code}"
             if r.status_code == 429 or r.status_code >= 500:
                 wait = _wait(r, attempt)
-                if wait > MAX_WAIT:
+                if wait > self.max_wait:
                     raise LLMUnavailable(f"{why}, retry in {wait:.0f}s")
                 self.sleep(wait)
             elif r.status_code == 400 and "tool_use_failed" in r.text:

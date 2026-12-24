@@ -15,6 +15,10 @@ python -m relay INV-9 --unguarded # the same crew with nothing between it and th
 python -m demo.relay_chain        # scripted agents, no API key
 ```
 
+Web demo: `uvicorn relay.web:app`, then open http://127.0.0.1:8000. Forge an invoice and watch the crew, or take over
+one agent and act as it. The `Dockerfile` runs the same page on any container host (port from `PORT`, keys from the
+environment). Live runs are capped per visitor and per day; taking over an agent needs no model.
+
 The Planner is an LLM that decides the steps; each delegate is an LLM with only its own tools and token. Outcomes are
 read from the ledger and outbox, never from what an agent says. `--save run.json` records every event for replay.
 `python -m relay.evaluate` runs every sample invoice with and without the gateway and prints a scored table.
