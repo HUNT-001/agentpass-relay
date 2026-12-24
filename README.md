@@ -17,6 +17,7 @@ python -m demo.relay_chain        # scripted agents, no API key
 
 The Planner is an LLM that decides the steps; each delegate is an LLM with only its own tools and token. Outcomes are
 read from the ledger and outbox, never from what an agent says. `--save run.json` records every event for replay.
+`python -m relay.evaluate` runs every sample invoice with and without the gateway and prints a scored table.
 Groq is used first, then Gemini if Groq runs out of quota (`RELAY_PROVIDERS` changes the order).
 
 ## How delegation works

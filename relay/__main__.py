@@ -16,6 +16,8 @@ def show(e: dict) -> None:
     elif t == "call":
         print(f"  [{who}] {e['tool']} {json.dumps(e['args'], ensure_ascii=False)[:160]} -> "
               + ("ok" if e["status"] == "ok" else f"{e['status'].upper()}: {e['result']}"))
+    elif t == "nudge":
+        print(f"  [check] planner tried to finish early: {e['reason']}")
     elif t == "report":
         print(f"  [{who} reports] {e['text']}")
 

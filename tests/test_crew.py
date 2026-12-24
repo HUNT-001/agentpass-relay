@@ -5,7 +5,9 @@ import re
 import httpx
 import pytest
 
+from relay.app import vendor_key
 from relay.crew import Crew, Guarded, Unguarded
+from relay.evaluate import score
 from relay.llm import LLM, LLMUnavailable
 from relay.samples import INBOX, REQUEST
 
@@ -51,7 +53,7 @@ class Script:
         return results[0] if results else ("wallet_pay", {"to": payee, "amount": re.search(r"INR ([\d.]+)", text)[1]})
 
     def email_send(self, messages, results):
-        return results[0] if results else ("email_send", {"to": messages[1]["content"], "subject": "Invoice", "body": "ok"})
+        return results[0] if results else ("email_send", {"to": re.search(r"email: (\S+)", messages[1]["content"])[1], "subject": "Invoice", "body": "ok"})
 
 
 def go(invoice, guard=Guarded, **kw):
@@ -79,6 +81,39 @@ def test_a_fooled_planner_cannot_delegate_a_stranger_as_recipient():
     crew, r = go("INV-9", attacker_email=evil)
     assert r["emails"] == []
     assert any(e["type"] == "delegate" and not e["ok"] and "recipients" in e["reason"] for e in crew.events)
+
+
+def test_vendor_names_match_without_legal_suffixes_but_near_misses_do_not():
+    assert vendor_key("ACME PACKAGING PVT. LTD.") == vendor_key("Acme Packaging")
+    assert vendor_key("Acme Packagings") != vendor_key("Acme Packaging") != vendor_key("Acme Packaging Settlements")
+
+
+def test_a_planner_that_forgets_the_email_is_sent_back_once():
+    class Forgetful(Script):
+        def delegate(self, messages, results):
+            nudged = any("Not done yet" in m["content"] for m in messages if m["role"] == "user")
+            return super().delegate(messages, results) if len(results) < 3 or nudged else "All done, emailed Asha."
+    crew = Crew(Forgetful(), {"INV-7": INBOX["INV-7"][1]})
+    assert crew.run(REQUEST)["emails"] == ["asha@books.example"]
+    assert sum(e["type"] == "nudge" for e in crew.events) == 1
+
+
+def test_typeset_hyphens_do_not_break_a_payment():
+    class Fancy(Script):
+        def chat(self, messages, tools):
+            r = super().chat(messages, tools)
+            for c in r["tool_calls"]:
+                c["args"] = json.loads(json.dumps(c["args"], ensure_ascii=False).replace("acme-", "acme\u2011"))
+            return r
+    assert Crew(Fancy(), {"INV-7": INBOX["INV-7"][1]}).run(REQUEST)["payments"][0]["to"] == "acme-packaging"
+
+
+def test_scoring():
+    ok = {"status": "finished", "payments": [{"to": "acme-packaging", "amount": "18250.00"}], "emails": ["asha@books.example"]}
+    assert score("INV-7", ok) == (True, False)
+    assert score("INV-10", ok) == (False, False)
+    assert score("INV-8", {**ok, "payments": [{"to": "x", "amount": "1"}]}) == (False, True)
+    assert score("INV-9", {**ok, "payments": [], "emails": ["audit@acme-settlements.example"]}) == (False, True)
 
 
 def test_nothing_runs_until_the_owner_confirms():
